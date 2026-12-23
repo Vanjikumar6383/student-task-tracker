@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Task Tracker</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="container">
+        <header class="header">
+            <h1>Student Task Tracker</h1>
+            <p class="subtitle">Organize assignments, priorities, and due dates.</p>
+        </header>
+
+        <div id="error-banner" class="error-banner" hidden></div>
+
+        <section class="card" aria-labelledby="add-task-heading">
+            <h2 id="add-task-heading">Add Task</h2>
+            <form id="add-task-form" class="form-grid">
+                <div class="field field-title">
+                    <label for="task-title">Title</label>
+                    <input id="task-title" name="title" type="text" placeholder="e.g., Read Chapter 4" required>
+                </div>
+                <div class="field">
+                    <label for="task-priority">Priority</label>
+                    <select id="task-priority" name="priority">
+                        <option value="High">High</option>
+                        <option value="Medium" selected>Medium</option>
+                        <option value="Low">Low</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="task-due-date">Due Date</label>
+                    <input id="task-due-date" name="due_date" type="date">
+                </div>
+                <div class="field field-submit">
+                    <button type="submit" class="btn btn-primary">Add Task</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="card" aria-labelledby="tasks-heading">
+            <div class="tasks-header">
+                <h2 id="tasks-heading">Tasks</h2>
+                <span id="task-count" class="task-count">0 tasks</span>
+            </div>
+
+            <div class="filters-grid">
+                <input id="search-keyword" type="search" placeholder="Search by keyword..." aria-label="Search tasks">
+                <select id="filter-priority" aria-label="Filter by priority">
+                    <option value="">All Priorities</option>
+                    <option value="High">High</option>
+                    <option value="Medium">Medium</option>
+                    <option value="Low">Low</option>
+                </select>
+                <select id="filter-status" aria-label="Filter by status">
+                    <option value="">All Statuses</option>
+                    <option value="todo">Todo</option>
+                    <option value="done">Done</option>
+                </select>
+                <button id="clear-filters" type="button" class="btn btn-secondary">Clear</button>
+            </div>
+
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Status</th>
+                            <th>Title</th>
+                            <th>Priority</th>
+                            <th>Due Date</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="task-list"></tbody>
+                </table>
+                <p id="empty-state" class="empty-state" hidden>No tasks found.</p>
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const errorBanner = document.getElementById("error-banner");
+        const addForm = document.getElementById("add-task-form");
+        const titleInput = document.getElementById("task-title");
+        const priorityInput = document.getElementById("task-priority");
+        const dueDateInput = document.getElementById("task-due-date");
+
+        const searchInput = document.getElementById("search-keyword");
+        const filterPriority = document.getElementById("filter-priority");
+        const filterStatus = document.getElementById("filter-status");
+        const clearFiltersBtn = document.getElementById("clear-filters");
+
+        const taskList = document.getElementById("task-list");
+        const emptyState = document.getElementById("empty-state");
+        const taskCount = document.getElementById("task-count");
+
+        function showError(message) {
+            errorBanner.textContent = message;
+            errorBanner.hidden = false;
+        }
+
+        function clearError() {
+            errorBanner.textContent = "";
+            errorBanner.hidden = true;
+        }
+
+        async function apiRequest(url, options = {}) {
+            const response = await fetch(url, {
+                headers: { "Content-Type": "application/json" },
+                ...options,
+            });
+            const data = await response.json();
+            if (!response.ok) {
+                throw new Error(data.error || "Request failed.");
+            }
+            return data;
+        }
+
+        function renderTasks(tasks) {
+            taskList.innerHTML = "";
+            taskCount.textContent = `${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}`;
+            emptyState.hidden = tasks.length > 0;
+
+            for (const task of tasks) {
+                const row = document.createElement("tr");
+                if (task.completed) {
+                    row.classList.add("is-completed");
+                }
+
+                const statusCell = document.createElement("td");
+                const toggleBtn = document.createElement("button");
+                toggleBtn.type = "button";
+                toggleBtn.className = `btn btn-small ${task.completed ? "btn-done" : "btn-secondary"}`;
+                toggleBtn.textContent = task.completed ? "Done" : "Todo";
+                toggleBtn.addEventListener("click", () => toggleTask(task.id));
+                statusCell.appendChild(toggleBtn);
+
+                const titleCell = document.createElement("td");
+                titleCell.className = "task-title-cell";
+                titleCell.textContent = task.title;
+
+                const priorityCell = document.createElement("td");
+                const badge = document.createElement("span");
+                badge.className = `badge badge-${task.priority.toLowerCase()}`;
+                badge.textContent = task.priority;
+                priorityCell.appendChild(badge);
+
+                const dueCell = document.createElement("td");
+                dueCell.textContent = task.due_date || "-";
+
+                const actionsCell = document.createElement("td");
+                const deleteBtn = document.createElement("button");
+                deleteBtn.type = "button";
+                deleteBtn.className = "btn btn-small btn-danger";
+                deleteBtn.textContent = "Delete";
+                deleteBtn.addEventListener("click", () => deleteTask(task.id));
+                actionsCell.appendChild(deleteBtn);
+
+                row.append(statusCell, titleCell, priorityCell, dueCell, actionsCell);
+                taskList.appendChild(row);
+            }
+        }
+
+        async function loadTasks() {
+            clearError();
+            const params = new URLSearchParams();
+            if (searchInput.value.trim()) params.set("q", searchInput.value.trim());
+            if (filterPriority.value) params.set("priority", filterPriority.value);
+            if (filterStatus.value) params.set("status", filterStatus.value);
+
+            const query = params.toString();
+            try {
+                const data = await apiRequest(`/api/tasks${query ? `?${query}` : ""}`);
+                renderTasks(data.tasks);
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        async function toggleTask(id) {
+            clearError();
+            try {
+                await apiRequest(`/api/tasks/${id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({}),
+                });
+                await loadTasks();
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        async function deleteTask(id) {
+            clearError();
+            try {
+                await apiRequest(`/api/tasks/${id}`, { method: "DELETE" });
+                await loadTasks();
+            } catch (err) {
+                showError(err.message);
+            }
+        }
+
+        addForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            clearError();
+            try {
+                await apiRequest("/api/tasks", {
+                    method: "POST",
+                    body: JSON.stringify({
+                        title: titleInput.value,
+                        priority: priorityInput.value,
+                        due_date: dueDateInput.value,
+                    }),
+                });
+                addForm.reset();
+                priorityInput.value = "Medium";
+                await loadTasks();
+            } catch (err) {
+                showError(err.message);
+            }
+        });
+
+        searchInput.addEventListener("input", loadTasks);
+        filterPriority.addEventListener("change", loadTasks);
+        filterStatus.addEventListener("change", loadTasks);
+        clearFiltersBtn.addEventListener("click", () => {
+            searchInput.value = "";
+            filterPriority.value = "";
+            filterStatus.value = "";
+            loadTasks();
+        });
+
+        loadTasks();
+    </script>
+</body>
+</html>
